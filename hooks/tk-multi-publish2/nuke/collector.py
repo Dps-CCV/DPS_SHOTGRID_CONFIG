@@ -65,7 +65,7 @@ _FINGERPRINT_FIELD = "sg_source_fingerprint"
 _FINGERPRINT_SIDECAR = "_fingerprint.txt"
 
 # shown in the publisher log to check which version of this hook is loaded
-_BUILD = "externals v13 mp4-range (2026-11-23 15:30)"
+_BUILD = "externals v14 name-collisions (2026-12-01)"
 
 
 class NukeSessionCollector(HookBaseClass):
@@ -1093,6 +1093,8 @@ class NukeSessionCollector(HookBaseClass):
             )
         project = context.project if context else None
 
+        self._disambiguate_external_names(candidates)
+
         plans = []
         for key in sorted(candidates):
             candidate = candidates[key]
@@ -1356,7 +1358,8 @@ class NukeSessionCollector(HookBaseClass):
             base, ext = os.path.splitext(os.path.basename(path))
             ext = ext.lstrip(".")
             template = templates["file"]
-        name = _sanitize_name(base)
+        # a name chosen beforehand when two externals share the same file name
+        name = candidate.get("external_name") or _sanitize_name(base)
         fields = {"external_name": name, "extension": ext}
         if is_sequence:
             fields["SEQ"] = "%04d"
@@ -1396,6 +1399,57 @@ class NukeSessionCollector(HookBaseClass):
         else:
             plan["pairs"] = [(sources[0], publish_path)]
         return plan
+
+    def _disambiguate_external_names(self, candidates):
+        """
+        Two different externals can share the file name and live in different
+        folders (``.../Lengua_letras/Lengua_lluvia_V01.%04d.exr`` and
+        ``.../Lengua_lluvia/Lengua_lluvia_V01.%04d.exr``). Both would be planned
+        as ``EXTERNAL/Lengua_lluvia_V01/v001`` and clash on publish. Only the
+        candidates that collide get a new ``external_name`` (folder + file name);
+        the rest keep the name they always had.
+
+        :param candidates: Dictionary built in collect_external_dependencies.
+                           The ``external_name`` key is added to the colliding
+                           candidates.
+        """
+        groups = {}
+        bases = {}
+        for key, candidate in candidates.items():
+            if candidate["kind"] in ("camera", "geo"):
+                continue
+            path = candidate["path"]
+            if re.search(r"%\d*d", os.path.basename(path)):
+                base, ext = _split_sequence_name(path)
+            else:
+                base, ext = os.path.splitext(os.path.basename(path))
+                ext = ext.lstrip(".")
+            bases[key] = base
+            groups.setdefault((_sanitize_name(base).lower(), ext.lower()), []).append(key)
+
+        for (_, ext), keys in groups.items():
+            if len(keys) < 2:
+                continue
+            renamed = {}
+            for key in keys:
+                path = candidates[key]["path"]
+                folder = _sanitize_name(os.path.basename(os.path.dirname(path)))
+                name = _sanitize_name("%s_%s" % (folder, bases[key]))
+                candidates[key]["external_name"] = name
+                renamed.setdefault((name.lower(), ext), []).append(key)
+            # same folder name too (other drive, other tree): add a short hash
+            for same in renamed.values():
+                if len(same) < 2:
+                    continue
+                for key in same:
+                    norm = os.path.normcase(os.path.normpath(candidates[key]["path"]))
+                    digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:6]
+                    candidates[key]["external_name"] += "_" + digest
+            for key in keys:
+                self.logger.info(
+                    "External name collision: %s -> %s"
+                    % (candidates[key]["path"], candidates[key]["external_name"])
+                )
 
     def _external_base_dir(self, template, fields):
         probe = dict(fields)

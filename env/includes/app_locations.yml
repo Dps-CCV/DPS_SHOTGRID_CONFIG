@@ -202,7 +202,7 @@ apps.tk-nuke-writenode.location:
   type: github_release
   organization: Dps-CCV
   repository: tk-nuke-writenode
-  version: v1.7.2
+  version: v1.7.2i
 apps.tk-flame-export.location:
   name: tk-flame-export
   type: app_store
@@ -228,10 +228,6 @@ apps.tk-multi-contextsetup.location:
   type: path
   path: '{CONFIG_FOLDER}/bundles/tk-multi-contextsetup'
 
-apps.tk-multi-scenebuilder.location:
-  type: app_store
-  name: tk-multi-scenebuilder
-  version: v0.1.1
 
 apps.tk-dps-copyversion.location:
   type: git
